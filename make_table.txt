@@ -1,0 +1,23 @@
+import json, math
+from sympy import factorint
+
+results = [r for r in json.load(open("/content/abchome_37.json")) if r["X"] >= 1.449999]
+results.sort(key=lambda r: -r["X"])
+
+print("\\begin{table}[h]")
+print("\\centering")
+print("\\caption{All 37 ABC triples with quality $X \\ge 1.45$ in the ABC@Home database ($c < 2^{63}$).}")
+print("\\begin{tabular}{c|c|c|c|c|c|c}")
+print("\\hline")
+print("\\# & $c$ & $a$ & $b$ & $X$ & $\\omega(abc)$ & $Y$ \\\\")
+print("\\hline")
+for i, r in enumerate(results, 1):
+    c, a, b, rad, X = r["c"], r["a"], r["b"], r["rad"], r["X"]
+    Y = math.log(a*b*c) / math.log(rad)
+    omega = len(factorint(rad))
+    # Format large numbers with commas for readability (optional)
+    print(f"{i} & ${c}$ & ${a}$ & ${b}$ & {X:.4f} & {omega} & {Y:.4f} \\\\")
+print("\\hline")
+print("\\end{tabular}")
+print("\\label{tab:abc37}")
+print("\\end{table}")

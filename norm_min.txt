@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""
+verify_pasten_en.py – Verify all results of Section 7 of the paper.
+Usage:
+    python3 verify_pasten_en.py                  # Full verification (may take time)
+    python3 verify_pasten_en.py --quick          # Skip exhaustive search, only check given psi
+"""
+
+import argparse
+import math
+from fractions import Fraction
+from itertools import product
+
+# ---------- Utility functions ----------
+def prime_factorization(n):
+    """Return dictionary {p: v_p(n)}."""
+    res = {}
+    d = 2
+    while d * d <= n:
+        while n % d == 0:
+            res[d] = res.get(d, 0) + 1
+            n //= d
+        d += 1 if d == 2 else 2
+    if n > 1:
+        res[n] = 1
+    return res
+
+def rad(n):
+    """Radical of n (product of distinct primes dividing n)."""
+    fac = prime_factorization(n)
+    prod = 1
+    for p in fac:
+        prod *= p
+    return prod
+
+def g(n):
+    """g(n) = gcd_{p|n} (n * v_p(n) / p)."""
+    if n == 1:
+        return 0
+    fac = prime_factorization(n)
+    vals = []
+    for p, e in fac.items():
+        vals.append(n * e // p)
+    return math.gcd(*vals)
+
+def compute_Delta(a, b, c):
+    """Compute Delta according to formula (4.4)."""
+    ga, gb, gc = g(a), g(b), g(c)
+    num = math.gcd(c * ga * gb, b * ga * gc, a * gb * gc)
+    den = math.gcd(ga, gb, gc)
+    return num // den
+
+def S(n):
+    """S(n) = Sum_{p|n} v_p(n)/p, returns Fraction for exactness."""
+    fac = prime_factorization(n)
+    total = Fraction(0, 1)
+    for p, e in fac.items():
+        total += Fraction(e, p)
+    return total
+
+def sigma_from_triple(a, b, c):
+    """
+    sigma = min{ S(ab), (c/b)S(ac), (c/a)S(bc) }.
+    Returns (float_value, label_string, Fraction_value).
+    """
+    sab_frac = S(a * b)
+    sac_frac = Fraction(c, b) * S(a * c)
+    sbc_frac = Fraction(c, a) * S(b * c)
+    fracs = [sab_frac, sac_frac, sbc_frac]
+    labels = ['S(ab)', '(c/b)S(ac)', '(c/a)S(bc)']
+    idx = min(range(3), key=lambda i: float(fracs[i]))
+    return float(fracs[idx]), labels[idx], fracs[idx]
+
+def quality_X(c, R):
+    return math.log(c) / math.log(R)
+
+# ---------- Derivative operations (exact using Fraction) ----------
+def d_psi(n, psi_dict):
+    """
+    d^psi n = n * Sum_{p|n} v_p(n)/p * psi(p).
+    Returns integer.
+    """
+    fac = prime_factorization(n)
+    total = Fraction(0, 1)
+    for p, e in fac.items():
+        total += Fraction(e * psi_dict[p], p)
+    result = n * total
+    assert result.denominator == 1, f"d^psi {n} is not integer: {result}"
+    return result.numerator
+
+def wron(a, b, psi_dict):
+    """Return (d^psi a, d^psi b, W) where W = a*d^psi b - b*d^psi a."""
+    da = d_psi(a, psi_dict)
+    db = d_psi(b, psi_dict)
+    W = a * db - b * da
+    return da, db, W
+
+# ---------- Verification of a single triple ----------
+def verify_triple(name, a, b, c, psi_vec=None, do_exhaustive=False):
+    print(f"\n{'='*70}")
+    print(f"[{name}]  {a}+{b}={c}")
+    print('='*70)
+
+    # ---- Basic invariants ----
+    R = rad(a * b * c)
+    ga, gb, gc = g(a), g(b), g(c)
+    Delta = compute_Delta(a, b, c)
+    abc_R = (a * b * c) // R
+    nu = (R * Delta) // (a * b * c)
+    sig_val, sig_label, sigma_frac = sigma_from_triple(a, b, c)
+    X = quality_X(c, R)
+
+    print(f"  R = {R}")
+    print(f"  g_a={ga}  g_b={gb}  g_c={gc}")
+    print(f"  Delta = {Delta}")
+    print(f"  abc/R = {abc_R}    Delta/(abc/R) = {Delta // abc_R}")
+    print(f"  nu = R*Delta/abc = {nu}   [positive integer? {'OK' if nu>=1 else 'FAIL'}]")
+    print(f"  sigma = {sig_val:.6f}   [{sig_label}]")
+    print(f"  X = {X:.6f}")
+
+    # ---- Check the psi given in the paper ----
+    if psi_vec is not None:
+        primes = sorted(set(prime_factorization(a*b*c).keys()))
+        assert len(psi_vec) == len(primes), \
+            f"psi_vec length {len(psi_vec)} does not match number of primes {len(primes)}"
+        psi_dict = dict(zip(primes, psi_vec))
+
+        da, db, W = wron(a, b, psi_dict)
+        dc = da + db
+        nrm = max(abs(v) for v in psi_vec)
+
+        ok_add = (da + db == dc)
+        ok_w1 = (W == a*db - b*da)
+        ok_w2 = (W == a*dc - c*da)
+        ok_w3 = (W == c*db - b*dc)
+        ok_W_nonzero = (W != 0)
+        ok_W_eq_Delta = (abs(W) == Delta)
+
+        print(f"\n  Given psi = {psi_vec}")
+        print(f"    d^psi a = {da}, d^psi b = {db}, d^psi c = {dc}")
+        print(f"    W = {W}   ||psi|| = {nrm}")
+        print(f"    Additivity da+db=dc? {'OK' if ok_add else 'FAIL'}")
+        print(f"    Three W expressions consistent? {'OK' if ok_w1 and ok_w2 and ok_w3 else 'FAIL'}")
+        print(f"    W != 0? {'OK' if ok_W_nonzero else 'FAIL'}")
+        print(f"    |W| == Delta? {'OK' if ok_W_eq_Delta else 'FAIL'}")
+
+        # ---- Gap decomposition ----
+        m_psi = abs(W) // Delta
+        # theta_psi = |W| / (a * b * ||psi|| * sigma)
+        theta_frac = Fraction(abs(W), a * b * nrm) / sigma_frac
+        theta_psi = float(theta_frac)
+
+        eps_psi = math.log(float(nrm * sigma_frac / nu)) / math.log(R)
+        bound = 1 + eps_psi
+
+        if m_psi == 0:
+            print("  Warning: m_psi = 0, gap decomposition undefined (|W| < Delta)")
+            gap = float('nan')
+        else:
+            gap = (math.log(m_psi) + math.log(1.0 / theta_psi)) / math.log(R)
+
+        print(f"\n    Gap decomposition:")
+        print(f"      m_psi = |W|/Delta = {m_psi}")
+        print(f"      theta_psi = |W|/(ab*||psi||*sigma) = {theta_psi:.6f}")
+        print(f"      1+epsilon_psi = {bound:.6f}")
+        if not math.isnan(gap):
+            print(f"      gap = (log m_psi + log 1/theta_psi)/log R = {gap:.6f}")
+        print(f"      X = {X:.6f}")
+        print(f"      1+epsilon_psi - X = {bound - X:.6f}  (should equal gap)")
+        if not math.isnan(gap) and abs((bound - X) - gap) < 1e-9:
+            print("      ✓ Gap formula holds")
+        else:
+            print("      ✗ Gap formula fails")
+
+    # ---- Exhaustive search for minimal norm (optional) ----
+    if do_exhaustive:
+        print("\n  Starting exhaustive search for minimal ||psi|| (W != 0)...")
+        primes = sorted(set(prime_factorization(a*b*c).keys()))
+        if len(primes) <= 3:
+            found_min = None
+            best_psi = None
+            max_norm = 50
+            for norm in range(1, max_norm+1):
+                ranges = [range(-norm, norm+1) for _ in primes]
+                for comb in product(*ranges):
+                    psi_dict = dict(zip(primes, comb))
+                    da = d_psi(a, psi_dict)
+                    db = d_psi(b, psi_dict)
+                    dc = d_psi(c, psi_dict)
+                    if da + db != dc:
+                        continue
+                    _, _, W = wron(a, b, psi_dict)
+                    if W == 0:
+                        continue
+                    found_min = norm
+                    best_psi = comb
+                    break
+                if found_min is not None:
+                    break
+            if found_min is not None:
+                print(f"    Minimal ||psi|| (W != 0) = {found_min}, psi = {list(best_psi)}")
+            else:
+                print(f"    No solution with non-zero W found up to norm {max_norm}.")
+        else:
+            print("    Number of primes > 3, skipping exhaustive search (too large).")
+
+# ---------- Main ----------
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--quick', action='store_true',
+                        help='Skip exhaustive search; only verify given psi')
+    args, unknown = parser.parse_known_args()
+
+    triples = [
+        ("1+80=81", 1, 80, 81, (-3, -4, 3)),
+        ("3+125=128", 3, 125, 128, (1, -2, 6)),
+        ("1+2400=2401", 1, 2400, 2401, (9, -20, -11, 20)),
+        ("1+4374=4375", 1, 4374, 4375, (-23, -4, -23, -17)),
+        ("Reyssat", 2, 3**10 * 109, 23**5, (-601, 38, 586, 79)),
+    ]
+
+    for name, a, b, c, psi in triples:
+        do_exhaust = not args.quick and (name != "Reyssat")
+        verify_triple(name, a, b, c, psi_vec=psi, do_exhaustive=do_exhaust)
+
+if __name__ == "__main__":
+    main()

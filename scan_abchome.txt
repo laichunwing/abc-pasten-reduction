@@ -1,0 +1,91 @@
+from google.colab import drive
+drive.mount('/content/drive', force_remount=False)
+import os, glob, gzip, math, json, time, shutil
+from sympy import factorint
+
+FILE_NAMES = ["abctriples_below_1018.gz", "big_triples.gz"]
+def find_in_drive(name, root="/content/drive/MyDrive"):
+    hits = glob.glob(os.path.join(root, "**", name), recursive=True)
+    return hits[0] if hits else None
+
+FILES = []
+for n in FILE_NAMES:
+    src = find_in_drive(n)
+    if not src:
+        raise FileNotFoundError(f"Missing {n}")
+    dst = f"/content/{n}"
+    if not os.path.exists(dst):
+        print(f"Copying {n} ...")
+        shutil.copy(src, dst)
+    FILES.append((n, dst))
+    print(f"ready: {n}  ({os.path.getsize(dst)/1e6:.1f} MB)")
+
+# Sieve primes < 1e6
+LIMIT = 10**6
+is_p = bytearray(b'\x01') * (LIMIT + 1)
+is_p[0:2] = b'\x00\x00'
+for i in range(2, int(LIMIT**0.5)+1):
+    if is_p[i]:
+        is_p[i*i::i] = b'\x00' * ((LIMIT - i*i)//i + 1)
+SMALL_PRIMES = [i for i,v in enumerate(is_p) if v]
+print(f"Sieve: {len(SMALL_PRIMES)} primes")
+
+def is_smooth(n):
+    """return True if n is completely factored by primes < LIMIT"""
+    for p in SMALL_PRIMES:
+        if p * p > n:
+            break
+        if n % p == 0:
+            while n % p == 0:
+                n //= p
+    return n == 1
+
+total = bad = coprime_fail = 0
+cands = []
+t0 = time.time()
+nxt = 1_000_000
+
+for name, path in FILES:
+    with gzip.open(path, "rt") as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) < 2:
+                bad += 1; continue
+            c = int(parts[0]); a = int(parts[1])
+            b = c - a
+            if a <= 0 or b <= 0:
+                bad += 1; continue
+            total += 1
+            if math.gcd(a,b) != 1 or a+b != c:
+                coprime_fail += 1; continue
+            # Smoothness test: at least one of a,b,c must be smooth
+            if is_smooth(a) or is_smooth(b) or is_smooth(c):
+                cands.append((c,a))
+            if total >= nxt:
+                el = time.time() - t0
+                print(f"  {total:>12,} | {len(cands):>5} cand | {el:>5.0f}s | {total/el:>7,.0f}/s")
+                nxt += 1_000_000
+
+print(f"\nScanned {total:,} lines, {len(cands)} candidates in {time.time()-t0:.0f}s")
+
+# Exact factorisation
+def full_rad(n):
+    return int(math.prod(p for p in factorint(n))) if n>1 else 1
+
+results = []
+t1 = time.time()
+for i,(c,a) in enumerate(cands):
+    b = c - a
+    R = full_rad(a) * full_rad(b) * full_rad(c)
+    X = math.log(c) / math.log(R)
+    results.append({"c":c,"a":a,"b":b,"rad":int(R),"X":round(float(X),6)})
+results.sort(key=lambda r:-r["X"])
+
+top37 = [r for r in results if r["X"] >= 1.449999]
+print(f"\nExactly {len(top37)} triples with X >= 1.45")
+print("\nTop 12:")
+for r in results[:12]:
+    print(f"  {r['c']:>20} {r['a']:>14} {r['X']:>8.4f} {len(factorint(r['rad'])):>3} {r['rad']:>16}")
+
+json.dump(results, open("/content/abchome_37.json","w"), indent=1)
+print("\nSaved to /content/abchome_37.json")
